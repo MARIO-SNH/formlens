@@ -1,3 +1,4 @@
+
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -8,9 +9,9 @@ import {
 
 import { calculateAngle } from '../biomechanics/angleCalculator';
 import { createRepCounter } from '../biomechanics/movementAnalyzer';
+import { createSquatAnalyzer } from '../biomechanics/squatAnalyzer';
 import { evaluateExerciseForm } from '../biomechanics/exerciseRules';
 import { smoothLandmarks } from '../biomechanics/landmarkSmoothing';
-import { generateWorkoutReport } from '../biomechanics/reportGenerator';
 
 import SkeletonOverlay from './SkeletonOverlay';
 
@@ -22,16 +23,14 @@ const EXERCISES = {
     top: 160,
     metric: 'elbow',
     cameraView: 'side',
-    instruction: 'Stand side-on. Keep your shoulders, hips, elbows and ankles visible.',
   },
   widegrippushups: {
-    id: 'widePushUps',
+    id: 'widePushups',
     name: 'Wide-grip Push-ups',
     bottom: 100,
     top: 160,
     metric: 'elbow',
     cameraView: 'front',
-    instruction: 'Face the camera and keep both arms visible.',
   },
   bentoverrows: {
     id: 'bentOverRows',
@@ -40,7 +39,6 @@ const EXERCISES = {
     top: 155,
     metric: 'elbow',
     cameraView: 'side',
-    instruction: 'Stand side-on and keep your back and arms visible.',
   },
   reversefly: {
     id: 'reverseFly',
@@ -49,7 +47,6 @@ const EXERCISES = {
     top: 75,
     metric: 'arm',
     cameraView: 'front',
-    instruction: 'Face the camera and keep both arms visible.',
   },
   shoulderpress: {
     id: 'shoulderPress',
@@ -58,7 +55,6 @@ const EXERCISES = {
     top: 155,
     metric: 'elbow',
     cameraView: 'front',
-    instruction: 'Face the camera and keep your upper body visible.',
   },
   lateralraises: {
     id: 'lateralRaises',
@@ -67,7 +63,6 @@ const EXERCISES = {
     top: 75,
     metric: 'arm',
     cameraView: 'front',
-    instruction: 'Face the camera and keep both arms and shoulders visible.',
   },
   bicepcurls: {
     id: 'bicepCurls',
@@ -76,25 +71,20 @@ const EXERCISES = {
     top: 150,
     metric: 'elbow',
     cameraView: 'side',
-    instruction: 'Stand side-on and keep your shoulder, elbow and wrist visible.',
   },
   overheadtricepextensions: {
-    id: 'overheadTricepExtensions',
+    id: 'overheadTricepextensions',
     name: 'Overhead Tricep Extensions',
     bottom: 105,
     top: 155,
     metric: 'elbow',
     cameraView: 'side',
-    instruction: 'Stand side-on and keep your upper arm and elbow visible.',
   },
   squats: {
     id: 'squats',
     name: 'Squats',
-    bottom: 110,
-    top: 160,
     metric: 'knee',
     cameraView: 'side',
-    instruction: 'Stand side-on. Keep your hip, knee, ankle and foot visible.',
   },
   lunges: {
     id: 'lunges',
@@ -103,7 +93,6 @@ const EXERCISES = {
     top: 160,
     metric: 'knee',
     cameraView: 'side',
-    instruction: 'Stand side-on and keep your hips, knees and ankles visible.',
   },
 };
 
@@ -134,18 +123,18 @@ function visiblePoint(landmarks, index) {
 }
 
 function calculateJointAngles(landmarks) {
-  const point = (index) => visiblePoint(landmarks, index);
+  const p = (index) => visiblePoint(landmarks, index);
 
   return {
-    leftKnee: calculateAngle(point(23), point(25), point(27)),
-    rightKnee: calculateAngle(point(24), point(26), point(28)),
-    leftHip: calculateAngle(point(11), point(23), point(25)),
-    rightHip: calculateAngle(point(12), point(24), point(26)),
-    leftElbow: calculateAngle(point(11), point(13), point(15)),
-    rightElbow: calculateAngle(point(12), point(14), point(16)),
-    leftArmElevation: calculateAngle(point(23), point(11), point(13)),
-    rightArmElevation: calculateAngle(point(24), point(12), point(14)),
-    bodyAlignment: calculateAngle(point(11), point(23), point(27)),
+    leftKnee: calculateAngle(p(23), p(25), p(27)),
+    rightKnee: calculateAngle(p(24), p(26), p(28)),
+    leftHip: calculateAngle(p(11), p(23), p(25)),
+    rightHip: calculateAngle(p(12), p(24), p(26)),
+    leftElbow: calculateAngle(p(11), p(13), p(15)),
+    rightElbow: calculateAngle(p(12), p(14), p(16)),
+    leftArmElevation: calculateAngle(p(23), p(11), p(13)),
+    rightArmElevation: calculateAngle(p(24), p(12), p(14)),
+    bodyAlignment: calculateAngle(p(11), p(23), p(27)),
   };
 }
 
@@ -165,60 +154,89 @@ function getRepetitionAngle(angles, metric) {
   return null;
 }
 
-export default function CameraView({
-  exercise,
-  targetReps = 12,
-  onBack,
-  onComplete,
-}) {
+function getPositioningInstructions(exercise) {
+  const isFront = exercise?.cameraView === 'front';
+
+  if (isFront) {
+    return {
+      heading: 'Face the camera',
+      description:
+        'Stand facing directly towards the camera so both sides of your body are visible.',
+      tips: [
+        'Keep your full body inside the frame.',
+        'Keep both arms and legs visible.',
+        'Position the camera around waist height.',
+        'Make sure the room is well lit.',
+      ],
+    };
+  }
+
+  return {
+    heading: 'Stand sideways',
+    description:
+      'Turn sideways to the camera so your body profile is clearly visible.',
+    tips: [
+      'Keep your full body inside the frame.',
+      'Make sure your feet are visible.',
+      'Position the camera around hip height.',
+      'Make sure the room is well lit.',
+    ],
+  };
+}
+
+export default function CameraView({ exercise, onBack }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const animationRef = useRef(null);
   const repCounterRef = useRef(null);
+  const squatAnalyzerRef = useRef(null);
   const runningRef = useRef(false);
   const previousLandmarksRef = useRef(null);
-  const sampleBufferRef = useRef([]);
-  const completedRepSamplesRef = useRef([]);
-  const finishingRef = useRef(false);
 
   const exerciseKey = normalizeExerciseName(exercise);
   const config = EXERCISES[exerciseKey];
+  const isSquat = config?.id === 'squats';
   const canAssess = Boolean(
     config && ASSESSABLE_EXERCISES.has(config.id)
   );
 
   const [cameraStatus, setCameraStatus] = useState('idle');
-  const [isPaused, setIsPaused] = useState(false);
+  const [poseStatus, setPoseStatus] = useState('loading');
   const [poseData, setPoseData] = useState(null);
-  const [assessment, setAssessment] = useState(null);
   const [repetitions, setRepetitions] = useState(0);
+  const [formAssessment, setFormAssessment] = useState(null);
+  const [showPositionGuide, setShowPositionGuide] = useState(false);
   const [error, setError] = useState('');
 
-  if (config && !repCounterRef.current) {
-    repCounterRef.current = createRepCounter({
-      bottomThreshold: config.bottom,
-      topThreshold: config.top,
-    });
+  const positioning = getPositioningInstructions(config);
+
+  function resetAnalysis() {
+    repCounterRef.current?.reset();
+    squatAnalyzerRef.current?.reset();
+
+    previousLandmarksRef.current = null;
+
+    setRepetitions(0);
+    setFormAssessment(null);
   }
 
   useEffect(() => {
-    repCounterRef.current = config
-      ? createRepCounter({
-          bottomThreshold: config.bottom,
-          topThreshold: config.top,
-        })
+    repCounterRef.current =
+      config && !isSquat
+        ? createRepCounter({
+            bottomThreshold: config.bottom,
+            topThreshold: config.top,
+          })
+        : null;
+
+    squatAnalyzerRef.current = isSquat
+      ? createSquatAnalyzer()
       : null;
 
     previousLandmarksRef.current = null;
-    sampleBufferRef.current = [];
-    completedRepSamplesRef.current = [];
-    finishingRef.current = false;
-
     setRepetitions(0);
-    setAssessment(null);
-    setPoseData(null);
-    setIsPaused(false);
-  }, [exerciseKey, targetReps]);
+    setFormAssessment(null);
+  }, [exerciseKey, isSquat]);
 
   function stopCamera() {
     runningRef.current = false;
@@ -237,38 +255,17 @@ export default function CameraView({
       videoRef.current.srcObject = null;
     }
 
-    previousLandmarksRef.current = null;
     closePoseDetection();
+    resetAnalysis();
 
     setCameraStatus('idle');
-    setIsPaused(false);
+    setPoseStatus('loading');
     setPoseData(null);
-  }
-
-  function finishSet() {
-    if (finishingRef.current) return;
-
-    finishingRef.current = true;
-    runningRef.current = false;
-
-    if (animationRef.current) {
-      cancelAnimationFrame(animationRef.current);
-      animationRef.current = null;
-    }
-
-    const report = generateWorkoutReport({
-      exerciseName: config?.name || exercise,
-      completedReps: completedRepSamplesRef.current.length,
-      targetReps,
-      repSamples: completedRepSamplesRef.current,
-    });
-
-    stopCamera();
-    onComplete?.(report);
+    setShowPositionGuide(false);
   }
 
   function runPoseDetection() {
-    if (!runningRef.current || finishingRef.current) return;
+    if (!runningRef.current) return;
 
     const video = videoRef.current;
 
@@ -280,7 +277,7 @@ export default function CameraView({
     try {
       const result = detectPose(video);
 
-      if (result?.landmarks?.length) {
+      if (result?.landmarks?.length >= 33) {
         const smoothedLandmarks = smoothLandmarks(
           previousLandmarksRef.current,
           result.landmarks,
@@ -295,92 +292,92 @@ export default function CameraView({
           landmarks: smoothedLandmarks,
         };
 
+        setPoseData(smoothedPose);
+        setPoseStatus('detected');
+
         const angles = calculateJointAngles(smoothedLandmarks);
 
-        setPoseData(smoothedPose);
+        if (isSquat && squatAnalyzerRef.current) {
+          const squatResult = squatAnalyzerRef.current.update(
+            smoothedLandmarks,
+            performance.now()
+          );
 
-        if (config) {
+          setRepetitions(squatResult.repetitions);
+
+          setFormAssessment({
+            features: squatResult.completedRep
+              ? {
+                  squatDepth: {
+                    status:
+                      squatResult.completedRep.checks.depth ===
+                      'needs-attention'
+                        ? 'warning'
+                        : 'good',
+                  },
+                  heelLift: {
+                    status:
+                      squatResult.completedRep.checks.heel ===
+                      'possible-heel-lift'
+                        ? 'warning'
+                        : 'good',
+                  },
+                }
+              : {},
+            feedback: squatResult.completedRep?.feedback || [],
+            measurements: squatResult.measurements || null,
+            valid: squatResult.valid,
+          });
+        } else if (config) {
           const angle = getRepetitionAngle(angles, config.metric);
           const repResult = repCounterRef.current?.update(angle);
 
-          let currentAssessment = null;
+          if (repResult) {
+            setRepetitions(repResult.repetitions);
+          }
 
           if (canAssess) {
-            currentAssessment = evaluateExerciseForm({
-              exerciseId: config.id,
-              angles,
-              landmarks: smoothedLandmarks,
-              cameraView: config.cameraView,
-            });
-
-            setAssessment(currentAssessment);
-          } else {
-            setAssessment(null);
-          }
-
-          if (currentAssessment?.success) {
-            sampleBufferRef.current.push({
-              features: currentAssessment.features,
-            });
-
-            // Prevent an unusually long set from growing without limit.
-            if (sampleBufferRef.current.length > 600) {
-              sampleBufferRef.current.shift();
-            }
-          }
-
-          if (repResult?.counted) {
-            completedRepSamplesRef.current.push(
-              [...sampleBufferRef.current]
+            setFormAssessment(
+              evaluateExerciseForm({
+                exerciseId: config.id,
+                angles,
+                landmarks: smoothedLandmarks,
+                cameraView: config.cameraView,
+              })
             );
-
-            sampleBufferRef.current = [];
-
-            setRepetitions(repResult.repetitions);
-
-            if (repResult.repetitions >= targetReps) {
-              // Allow the state update to commit before creating the report.
-              window.setTimeout(() => {
-                finishSet();
-              }, 0);
-
-              return;
-            }
-          } else if (repResult) {
-            setRepetitions(repResult.repetitions);
+          } else {
+            setFormAssessment(null);
           }
         }
       } else {
         previousLandmarksRef.current = null;
         setPoseData(null);
-        setAssessment(null);
+        setPoseStatus('not-detected');
       }
     } catch (err) {
       console.error('Pose detection error:', err);
+
+      setPoseStatus('error');
+      setError(
+        'Body tracking stopped unexpectedly. Stop and restart the camera.'
+      );
+
       runningRef.current = false;
-      setError('Body tracking stopped. Please stop and restart the camera.');
       return;
     }
 
-    if (runningRef.current) {
-      animationRef.current = requestAnimationFrame(runPoseDetection);
-    }
+    animationRef.current = requestAnimationFrame(runPoseDetection);
   }
 
   async function startCamera() {
     try {
       setError('');
       setPoseData(null);
-      setAssessment(null);
-      setRepetitions(0);
+      resetAnalysis();
 
-      repCounterRef.current?.reset();
-      sampleBufferRef.current = [];
-      completedRepSamplesRef.current = [];
-      previousLandmarksRef.current = null;
-      finishingRef.current = false;
-
+      setPoseStatus('loading');
       setCameraStatus('loading');
+      setShowPositionGuide(false);
 
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera access is not supported by this browser.');
@@ -397,9 +394,12 @@ export default function CameraView({
 
       streamRef.current = stream;
       setCameraStatus('active');
+      setShowPositionGuide(true);
     } catch (err) {
       console.error('Camera error:', err);
+
       setCameraStatus('idle');
+      setShowPositionGuide(false);
 
       setError(
         err.name === 'NotAllowedError'
@@ -407,25 +407,6 @@ export default function CameraView({
           : err.message || 'Unable to access the camera.'
       );
     }
-  }
-
-  function pauseWorkout() {
-    runningRef.current = false;
-
-    if (animationRef.current) {
-      cancelAnimationFrame(animationRef.current);
-      animationRef.current = null;
-    }
-
-    setIsPaused(true);
-  }
-
-  function resumeWorkout() {
-    if (!streamRef.current || finishingRef.current) return;
-
-    runningRef.current = true;
-    setIsPaused(false);
-    runPoseDetection();
   }
 
   useEffect(() => {
@@ -444,6 +425,7 @@ export default function CameraView({
         await initializePoseDetection();
 
         if (cancelled || !streamRef.current) {
+          closePoseDetection();
           return;
         }
 
@@ -453,7 +435,7 @@ export default function CameraView({
         console.error('Pose initialization error:', err);
 
         if (!cancelled) {
-          runningRef.current = false;
+          setPoseStatus('error');
           setError(
             'Could not initialize body tracking. Please stop and try again.'
           );
@@ -472,7 +454,7 @@ export default function CameraView({
         animationRef.current = null;
       }
     };
-  }, [cameraStatus]);
+  }, [cameraStatus, exerciseKey]);
 
   useEffect(() => {
     return () => {
@@ -490,146 +472,162 @@ export default function CameraView({
     };
   }, []);
 
-  if (!config) {
-    return (
-      <main className="camera-page">
-        <p>That exercise could not be found.</p>
-        <button className="back-button" onClick={onBack}>
-          Back
-        </button>
-      </main>
-    );
-  }
-
   return (
-    <main className="camera-page workout-camera-page">
-      <header className="workout-topbar">
-        <button
-          className="back-button"
-          onClick={() => {
-            stopCamera();
-            onBack?.();
-          }}
-        >
-          ← Back
-        </button>
+    <div className="camera-page">
+      <button
+        className="back-button"
+        onClick={() => {
+          stopCamera();
+          onBack?.();
+        }}
+      >
+        ← Back to exercises
+      </button>
 
-        <div className="workout-exercise-name">
-          <span>{config.name}</span>
-          <small>FormLens AR workout</small>
+      <div className="camera-heading">
+        <span className="eyebrow">LIVE WORKOUT SESSION</span>
+        <h1>
+          {config?.name || exercise}
+        </h1>
+        <p>Focus on your movement. We'll track your repetitions.</p>
+      </div>
+
+      <section className="visual-card camera-session-card">
+        <div className="visual-header">
+          <span>CAMERA PREVIEW</span>
+          <span className="live-tag">
+            {cameraStatus === 'active' ? '● LIVE' : '● READY'}
+          </span>
         </div>
-      </header>
+
+        <div className="camera-box">
+          {cameraStatus === 'active' ? (
+            <>
+              <video
+                ref={videoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  height: 'auto',
+                  transform: 'scaleX(-1)',
+                }}
+              />
+
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  transform: 'scaleX(-1)',
+                  pointerEvents: 'none',
+                }}
+              >
+                <SkeletonOverlay
+                  landmarks={poseData?.landmarks}
+                  assessment={formAssessment}
+                />
+              </div>
+
+              {showPositionGuide && (
+                <div className="position-guide-overlay">
+                  <div className="position-guide-card">
+                    <span className="position-guide-eyebrow">
+                      BEFORE YOU BEGIN
+                    </span>
+
+                    <h2>{positioning.heading}</h2>
+
+                    <p className="position-guide-description">
+                      {positioning.description}
+                    </p>
+
+                    <div className="position-guide-tips">
+                      {positioning.tips.map((tip, index) => (
+                        <div className="position-guide-tip" key={tip}>
+                          <span>{index + 1}</span>
+                          <p>{tip}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="position-guide-status">
+                      <span
+                        className={
+                          poseStatus === 'detected'
+                            ? 'position-status-dot active'
+                            : 'position-status-dot'
+                        }
+                      />
+                      {poseStatus === 'detected'
+                        ? 'Body detected'
+                        : 'Position yourself in the camera view'}
+                    </div>
+
+                    <button
+                      className="position-guide-button"
+                      onClick={() => setShowPositionGuide(false)}
+                    >
+                      I'm Ready →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="camera-placeholder">
+              <span className="camera-icon">◎</span>
+              <p>
+                {cameraStatus === 'loading'
+                  ? 'Starting your camera...'
+                  : 'Your camera preview will appear here'}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="visual-footer">
+          <span>
+            CAMERA: {cameraStatus === 'active' ? 'ON' : 'OFF'}
+          </span>
+          <span>
+            TRACKING:{' '}
+            {poseStatus === 'detected'
+              ? 'ACTIVE'
+              : poseStatus === 'error'
+                ? 'ERROR'
+                : 'WAITING'}
+          </span>
+        </div>
+      </section>
 
       <section className="rep-counter-card">
-        <div>
-          <span className="rep-counter-label">REPETITIONS</span>
-          <div className="rep-counter-value">
-            {repetitions}
-            <span> / {targetReps}</span>
-          </div>
-        </div>
-
-        <div className="rep-progress-track">
-          <div
-            className="rep-progress-fill"
-            style={{
-              width: `${Math.min(100, (repetitions / targetReps) * 100)}%`,
-            }}
-          />
-        </div>
+        <div className="rep-counter-label">COMPLETED REPETITIONS</div>
+        <div className="rep-counter-value">{repetitions}</div>
       </section>
 
-      <section className="workout-camera-frame">
-        {cameraStatus === 'active' ? (
-          <>
-            <video
-              ref={videoRef}
-              autoPlay
-              playsInline
-              muted
-              className="workout-video"
-            />
+      {error && (
+        <p className="camera-error">{error}</p>
+      )}
 
-            <div className="workout-overlay">
-              <SkeletonOverlay
-                landmarks={poseData?.landmarks}
-                assessment={assessment}
-              />
-            </div>
-
-            <div className="tracking-indicator">
-              <span className={poseData ? 'tracking-dot active' : 'tracking-dot'} />
-              {poseData ? 'Body detected' : 'Move into camera view'}
-            </div>
-
-            {isPaused && (
-              <div className="paused-overlay">
-                <strong>Workout paused</strong>
-                <span>Resume when you're ready.</span>
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="workout-camera-placeholder">
-            <div className="camera-placeholder-icon">◎</div>
-
-            <h2>
-              {cameraStatus === 'loading'
-                ? 'Starting camera…'
-                : 'Ready when you are'}
-            </h2>
-
-            <p>
-              {cameraStatus === 'loading'
-                ? 'Please allow camera and body tracking to initialize.'
-                : config.instruction}
-            </p>
-          </div>
-        )}
-      </section>
-
-      <p className="camera-position-hint">
-        Camera view: {config.cameraView}. Keep the required joints visible.
-      </p>
-
-      {error && <p className="camera-error">{error}</p>}
-
-      <div className="workout-controls">
+      <div className="camera-controls">
         {cameraStatus === 'idle' ? (
-          <button className="start-workout-button" onClick={startCamera}>
-            Start camera
-          </button>
-        ) : cameraStatus === 'loading' ? (
-          <button className="start-workout-button" disabled>
-            Starting…
+          <button
+            className="start-camera-button"
+            onClick={startCamera}
+          >
+            Start Camera →
           </button>
         ) : (
-          <>
-            {isPaused ? (
-              <button
-                className="start-workout-button"
-                onClick={resumeWorkout}
-              >
-                Resume
-              </button>
-            ) : (
-              <button
-                className="pause-workout-button"
-                onClick={pauseWorkout}
-              >
-                Pause
-              </button>
-            )}
-
-            <button
-              className="finish-workout-button"
-              onClick={finishSet}
-            >
-              Finish set
-            </button>
-          </>
+          <button
+            className="stop-camera-button"
+            onClick={stopCamera}
+          >
+            Stop Camera
+          </button>
         )}
       </div>
-    </main>
+    </div>
   );
 }
